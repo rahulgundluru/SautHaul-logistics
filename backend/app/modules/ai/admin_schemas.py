@@ -16,6 +16,7 @@ CONDITION_KEYS = {"languages", "max_input_chars", "min_input_chars"}
 class ProviderIn(BaseModel):
     name: str = Field(min_length=2, max_length=100)
     kind: str
+    vendor: str | None = Field(default=None, max_length=40)
     base_url: str | None = Field(default=None, max_length=300)
     rate_limit_rpm: int | None = Field(default=None, ge=1, le=100000)
     allow_pii: bool = False
@@ -56,6 +57,7 @@ class ProviderOut(BaseModel):
     id: UUID
     name: str
     kind: str
+    vendor: str | None = None
     base_url: str | None
     status: str
     rate_limit_rpm: int | None
@@ -66,6 +68,56 @@ class ProviderOut(BaseModel):
     key_count: int = 0
     model_count: int = 0
     breaker: str = "closed"
+
+
+class PresetModel(BaseModel):
+    name: str
+    capabilities: list[str]
+
+
+class PresetOut(BaseModel):
+    slug: str
+    label: str
+    kind: str
+    base_url: str | None
+    base_url_required: bool
+    needs_key: bool
+    key_hint: str
+    docs_url: str | None
+    tags: list[str]
+    description: str
+    models: list[PresetModel]
+
+
+class ProviderSetupIn(BaseModel):
+    """One-step provider setup: provider + API key + models. Everything except `vendor` is optional for catalogue presets."""
+
+    vendor: str = Field(min_length=2, max_length=40)
+    name: str | None = Field(default=None, min_length=2, max_length=100)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, min_length=8, max_length=500)
+    key_label: str = Field(default="Primary", min_length=1, max_length=100)
+    model_names: list[str] | None = Field(default=None, max_length=200)
+    discover: bool = True
+    enable: bool = True
+    allow_pii: bool = False
+    rate_limit_rpm: int | None = Field(default=None, ge=1, le=100000)
+    notes: str | None = Field(default=None, max_length=500)
+
+    @field_validator("base_url")
+    @classmethod
+    def _url(cls, v: str | None) -> str | None:
+        if v and not v.lower().startswith(("http://", "https://")):
+            raise ValueError("base_url must start with http:// or https://")
+        return v.rstrip("/") if v else None
+
+
+class ProviderSetupOut(BaseModel):
+    provider: "ProviderOut"
+    models_added: list[str]
+    models_source: Literal["live", "suggested", "chosen", "none"]
+    key_added: bool
+    warning: str | None = None
 
 
 class TestOut(BaseModel):

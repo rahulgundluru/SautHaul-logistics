@@ -66,7 +66,9 @@ async def trace_and_headers(request: Request, call_next):
 @app.middleware("http")
 async def idempotency(request: Request, call_next):
     key = request.headers.get("idempotency-key")
-    if request.method not in ("POST", "PUT", "PATCH", "DELETE") or not key or not request.url.path.startswith("/api/"):
+    path = request.url.path
+    # Auth endpoints set several cookies and must never be cached or replayed.
+    if request.method not in ("POST", "PUT", "PATCH", "DELETE") or not key or not path.startswith("/api/") or path.startswith("/api/v1/auth/"):
         return await call_next(request)
     import hashlib
     import json
@@ -87,8 +89,9 @@ async def idempotency(request: Request, call_next):
         if 200 <= response.status_code < 300 and response.headers.get("content-type", "").startswith("application/json"):
             body = b"".join([c async for c in response.body_iterator])
             await cache_response(redis, cache_key, response.status_code, body.decode())
-            return Response(body, status_code=response.status_code, headers=dict(response.headers),
-                            media_type="application/json")
+            out = Response(body, status_code=response.status_code, media_type="application/json")
+            out.raw_headers = list(response.raw_headers)  # keep every header, including repeated ones such as Set-Cookie
+            return out
         return response
     finally:
         await redis.aclose()

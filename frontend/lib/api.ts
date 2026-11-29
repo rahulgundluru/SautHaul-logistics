@@ -52,6 +52,11 @@ async function toError(res: Response): Promise<ApiError> {
   } catch {
     /* non-JSON body */
   }
+  if (res.status === 403 && /csrf/i.test(message)) {
+    // The browser lost its CSRF cookie (cleared cookies, or a session started elsewhere). Say what to do, not the jargon.
+    code = "SESSION_EXPIRED";
+    message = "Your session has expired. Reload the page and sign in again.";
+  }
   return new ApiError(res.status, code, message, details);
 }
 

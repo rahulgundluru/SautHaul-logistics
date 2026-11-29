@@ -26,6 +26,7 @@ class AIProvider(Base, UUIDPK, Timestamped, Versioned):
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     kind: Mapped[str] = mapped_column(String(24), nullable=False)
     base_url: Mapped[str | None] = mapped_column(String(300))
+    vendor: Mapped[str | None] = mapped_column(String(40))  # catalogue preset slug (branding only; `kind` drives behaviour)
     status: Mapped[str] = mapped_column(String(10), default="disabled", nullable=False)
     rate_limit_rpm: Mapped[int | None] = mapped_column(Integer)
     allow_pii: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

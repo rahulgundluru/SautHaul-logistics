@@ -8,6 +8,7 @@ export interface AiProvider {
   id: string;
   name: string;
   kind: ProviderKind;
+  vendor: string | null;
   base_url: string | null;
   status: "enabled" | "disabled";
   rate_limit_rpm: number | null;
@@ -228,4 +229,26 @@ export interface AiSafety {
   breaker: { threshold: number; window_seconds: number; cooldown_seconds: number };
   tasks: { task: string; enabled: boolean }[];
   providers: { id: string; name: string; allow_pii: boolean }[];
+}
+
+export interface ProviderPreset {
+  slug: string;
+  label: string;
+  kind: ProviderKind;
+  base_url: string | null;
+  base_url_required: boolean;
+  needs_key: boolean;
+  key_hint: string;
+  docs_url: string | null;
+  tags: string[];
+  description: string;
+  models: { name: string; capabilities: Capability[] }[];
+}
+
+export interface ProviderSetupResult {
+  provider: AiProvider;
+  models_added: string[];
+  models_source: "live" | "suggested" | "chosen" | "none";
+  key_added: boolean;
+  warning: string | null;
 }

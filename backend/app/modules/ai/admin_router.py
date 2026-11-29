@@ -8,10 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_db
 from app.core.idempotency import get_redis
 from app.modules.ai import admin_service as svc
+from app.modules.ai import catalog
 from app.modules.ai import router as ai_router
 from app.modules.ai.admin_schemas import (
-    EnabledIn, FailureIn, KeyIn, KeyOut, KeyPatch, ModelIn, ModelOut, ModelPatch, ModelTestIn, ModelTestOut, PlaygroundIn, ProviderIn,
-    ProviderOut, ProviderPatch, RotateIn, RouteOut, RoutePut, RouteSimOut, SafetyPut, TestOut,
+    EnabledIn, FailureIn, KeyIn, KeyOut, KeyPatch, ModelIn, ModelOut, ModelPatch, ModelTestIn, ModelTestOut, PlaygroundIn, PresetOut,
+    ProviderIn, ProviderOut, ProviderPatch, ProviderSetupIn, ProviderSetupOut, RotateIn, RouteOut, RoutePut, RouteSimOut, SafetyPut, TestOut,
 )
 from app.modules.ai.config import invalidate_cache
 from app.modules.ai.models import AIModel, AIProvider, AIProviderKey
@@ -38,6 +39,19 @@ async def list_providers(_: Principal = Depends(read), db: AsyncSession = Depend
     return await svc.provider_out(db, redis, rows)
 
 
+@router.get("/provider-catalog", response_model=list[PresetOut])
+async def provider_catalog(_: Principal = Depends(read)):
+    return catalog.PRESETS
+
+
+@router.post("/providers/setup", response_model=ProviderSetupOut, status_code=201)
+async def setup_provider(body: ProviderSetupIn, _: Principal = Depends(write), db: AsyncSession = Depends(get_db), redis=Depends(_redis)):
+    out = await svc.setup_provider(db, redis, body)
+    await db.commit()
+    invalidate_cache()
+    return out
+
+
 @router.post("/providers", response_model=ProviderOut, status_code=201)
 async def create_provider(body: ProviderIn, _: Principal = Depends(write), db: AsyncSession = Depends(get_db), redis=Depends(_redis)):
     p = await svc.create_provider(db, body)
@@ -55,7 +69,15 @@ async def update_provider(provider_id: UUID, body: ProviderPatch, _: Principal =
 
 
 @router.delete("/providers/{provider_id}", response_model=ProviderOut)
-async def disable_provider(provider_id: UUID, _: Principal = Depends(write), db: AsyncSession = Depends(get_db), redis=Depends(_redis)):
+async def disable_provider(provider_id: UUID, purge: bool = False, _: Principal = Depends(write), db: AsyncSession = Depends(get_db),
+                           redis=Depends(_redis)):
+    """Default: disable (keeps history). `?purge=true` removes the provider with its keys and models."""
+    if purge:
+        out = (await svc.provider_out(db, redis, [await svc.get_provider(db, provider_id)]))[0]
+        await svc.delete_provider(db, provider_id)
+        await db.commit()
+        invalidate_cache()
+        return out
     p = await svc.disable_provider(db, provider_id)
     await db.commit()
     invalidate_cache()

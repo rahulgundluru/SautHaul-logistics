@@ -153,7 +153,7 @@ async def test_load_models(client, world):
     assert (await client.post(f"{API}/providers/{pid}/load-models")).json()["added"] == []
     oa = (await client.post(f"{API}/providers", json={"name": "OA", "kind": "openai"})).json()["id"]
     r = await client.post(f"{API}/providers/{oa}/load-models")
-    assert r.status_code == 422 and "manually" in r.json()["error"]["message"]
+    assert r.status_code == 422 and "API key" in r.json()["error"]["message"]  # no key and no catalogue entry: say what is missing
     oc = (await client.post(f"{API}/providers", json={"name": "Local", "kind": "openai_compatible", "base_url": "http://127.0.0.1:9/v1"})).json()["id"]
     assert (await client.post(f"{API}/providers/{oc}/load-models")).status_code == 422
     noc = (await client.post(f"{API}/providers", json={"name": "NoUrl", "kind": "openai_compatible"})).json()["id"]

@@ -13,10 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ConflictError, NotFoundError, ValidationAppError
 from app.core.security import decrypt_secret, encrypt_secret
-from app.modules.ai import breaker
+from app.modules.ai import breaker, catalog
 from app.modules.ai import router as ai_router
 from app.modules.ai.admin_schemas import (
-    KeyIn, KeyOut, KeyPatch, ModelIn, ModelOut, ModelPatch, ProviderIn, ProviderOut, ProviderPatch, RoutePut, StepIn,
+    KeyIn, KeyOut, KeyPatch, ModelIn, ModelOut, ModelPatch, ProviderIn, ProviderOut, ProviderPatch, ProviderSetupIn, ProviderSetupOut,
+    RoutePut, StepIn,
 )
 from app.modules.ai.models import TASKS, AIModel, AIProvider, AIProviderKey, AIRoute, AIRouteStep, AIUsageLog
 from app.modules.settings.models import SystemSetting
@@ -52,7 +53,7 @@ async def provider_out(db: AsyncSession, redis: Redis, rows: list[AIProvider]) -
     out = []
     for r in rows:
         st = await breaker.state(redis, "provider", str(r.id), cfg)
-        out.append(ProviderOut(id=r.id, name=r.name, kind=r.kind, base_url=r.base_url, status=r.status, rate_limit_rpm=r.rate_limit_rpm,
+        out.append(ProviderOut(id=r.id, name=r.name, kind=r.kind, vendor=r.vendor, base_url=r.base_url, status=r.status, rate_limit_rpm=r.rate_limit_rpm,
                                allow_pii=r.allow_pii, last_error=r.last_error, last_checked_at=r.last_checked_at, notes=r.notes,
                                key_count=keys.get(r.id, 0), model_count=models.get(r.id, 0), breaker=st))
     return out
@@ -65,6 +66,57 @@ async def create_provider(db: AsyncSession, body: ProviderIn) -> AIProvider:
     db.add(p)
     await db.flush()
     return p
+
+
+async def setup_provider(db: AsyncSession, redis: Redis, body: ProviderSetupIn) -> ProviderSetupOut:
+    """Provider + key + models in one transaction. Network discovery runs first so a slow vendor never holds a database lock."""
+    preset = catalog.get_preset(body.vendor)
+    if preset is None:
+        raise ValidationAppError(f"Unknown provider type '{body.vendor}'")
+    name = (body.name or preset["label"]).strip()
+    if (await db.execute(select(AIProvider.id).where(AIProvider.name == name))).first():
+        raise ConflictError("NAME_EXISTS", f"A provider named '{name}' already exists. Pick another name.")
+    base_url = body.base_url or preset["base_url"]
+    if preset["base_url_required"] and not body.base_url:
+        raise ValidationAppError("This provider needs a base URL")
+    if preset["needs_key"] and not body.api_key:
+        raise ValidationAppError("This provider needs an API key")
+
+    warning: str | None = None
+    source: str = "none"
+    names: list[str]
+    caps = ["chat", "json", "multilingual"]
+    if body.model_names:
+        names, source = list(dict.fromkeys(n.strip() for n in body.model_names if n.strip())), "chosen"
+    else:
+        names = []
+        if body.discover:
+            try:
+                names = await catalog.discover_models(preset["kind"], base_url, body.api_key)
+                source = "live"
+            except catalog.DiscoveryError as e:
+                warning = str(e)
+        if not names and preset["models"]:
+            names, source = [m["name"] for m in preset["models"]], "suggested"
+            warning = f"{warning}. Showing suggested models instead." if warning else None
+        if not names and not warning:
+            warning = "Add at least one model before using this provider."
+
+    p = AIProvider(name=name, kind=preset["kind"], vendor=preset["slug"], base_url=base_url, status="enabled" if body.enable else "disabled",
+                   rate_limit_rpm=body.rate_limit_rpm, allow_pii=body.allow_pii, notes=body.notes)
+    db.add(p)
+    await db.flush()
+    key_added = False
+    if body.api_key:
+        db.add(AIProviderKey(provider_id=p.id, label=body.key_label, encrypted_key=encrypt_secret(body.api_key.strip()),
+                             key_last4=body.api_key.strip()[-4:], status="active", weight=1))
+        key_added = True
+    suggested = {m["name"]: m["capabilities"] for m in preset["models"]}
+    for n in names[:200]:
+        db.add(AIModel(provider_id=p.id, model_name=n, capabilities=suggested.get(n, caps), status="active"))
+    await db.flush()
+    out = (await provider_out(db, redis, [p]))[0]
+    return ProviderSetupOut(provider=out, models_added=names[:200], models_source=source, key_added=key_added, warning=warning)  # type: ignore[arg-type]
 
 
 async def update_provider(db: AsyncSession, provider_id: UUID, body: ProviderPatch) -> AIProvider:
@@ -95,6 +147,17 @@ async def disable_provider(db: AsyncSession, provider_id: UUID) -> AIProvider:
         raise ConflictError("IN_USE", "This provider is used by a route; remove it from the chain first", {"tasks": used})
     p.status = "disabled"
     return p
+
+
+async def delete_provider(db: AsyncSession, provider_id: UUID) -> None:
+    """Permanently remove a provider with its keys and models (database cascade). Refused while any route uses it.
+    Past usage rows keep the provider's name as text, so history and cost reports are unaffected."""
+    p = await get_provider(db, provider_id)
+    used = await _used_by_steps(db, provider_id=provider_id)
+    if used:
+        raise ConflictError("IN_USE", "This provider is used by a route; remove it from the chain first", {"tasks": used})
+    await db.delete(p)
+    await db.flush()
 
 
 async def run_probe(db: AsyncSession, model: AIModel, prompt: str, task: str):
@@ -134,24 +197,21 @@ async def clear_fault(redis: Redis, provider_id: UUID) -> None:
 async def load_models(db: AsyncSession, provider_id: UUID) -> list[str]:
     p = await get_provider(db, provider_id)
     names: list[str]
+    caps = ["chat", "json", "multilingual"]
     if p.kind == "mock":
-        names, caps = list(MOCK_MODELS), ["chat", "json", "multilingual"]
-    elif p.kind == "openai_compatible":
-        if not p.base_url:
-            raise ValidationAppError("Set the provider base_url first")
+        names = list(MOCK_MODELS)
+    else:
         key = (await db.execute(select(AIProviderKey).where(AIProviderKey.provider_id == p.id, AIProviderKey.status == "active")
                                 .order_by(AIProviderKey.created_at).limit(1))).scalar_one_or_none()
-        headers = {"Authorization": f"Bearer {decrypt_secret(key.encrypted_key)}"} if key else {}
         try:
-            async with httpx.AsyncClient(timeout=10) as c:
-                r = await c.get(f"{p.base_url}/models", headers=headers)
-                r.raise_for_status()
-                data = r.json().get("data", [])
-        except (httpx.HTTPError, ValueError) as e:
-            raise ValidationAppError(f"Could not load models from the provider: {type(e).__name__}") from None
-        names, caps = [str(m.get("id")) for m in data if m.get("id")], ["chat"]
-    else:
-        raise ValidationAppError("Enter model names manually for this provider kind")
+            names = await catalog.discover_models(p.kind, p.base_url, decrypt_secret(key.encrypted_key) if key else None)
+        except catalog.DiscoveryError as e:
+            # No live list (no key yet, or the vendor has no list endpoint): fall back to the catalogue's suggestions.
+            preset = catalog.get_preset(p.vendor)
+            if preset and preset["models"]:
+                names = [m["name"] for m in preset["models"]]
+            else:
+                raise ValidationAppError(str(e)) from None
     existing = {r[0] for r in (await db.execute(select(AIModel.model_name).where(AIModel.provider_id == p.id))).all()}
     added = [n for n in names if n not in existing][:200]
     for n in added:
