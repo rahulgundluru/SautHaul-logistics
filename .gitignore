@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+node_modules/
+.next/
+*.tsbuildinfo
+*.textClipping
+
+# deployment secrets and build artefacts
+deploy-secrets/
+deploy-build/

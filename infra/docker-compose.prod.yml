@@ -1,0 +1,73 @@
+name: setuhaul
+
+# Production stack for a single small host (t3.micro/t3.small). Images are built
+# elsewhere and loaded with `docker load`. Only the web container is published.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: setuhaul
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: setuhaul
+    command: >
+      postgres -c shared_buffers=64MB -c work_mem=2MB -c maintenance_work_mem=32MB
+      -c effective_cache_size=256MB -c max_connections=40
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U setuhaul"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 300m
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 80m
+
+  api:
+    image: setuhaul-api:prod
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    mem_limit: 450m
+
+  worker:
+    image: setuhaul-api:prod
+    restart: unless-stopped
+    command: ["arq", "app.workers.worker.WorkerSettings"]
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    mem_limit: 400m
+
+  web:
+    image: setuhaul-web:prod
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "80:2000"
+    depends_on:
+      - api
+    mem_limit: 300m
+
+volumes:
+  postgres_data:
