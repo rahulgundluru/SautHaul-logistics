@@ -1,13 +1,14 @@
 "use client";
 
-import { Download, KeyRound, Layers, MoreHorizontal, Pencil, Plus, TestTube2, Trash2, Zap } from "lucide-react";
+import { KeyRound, Layers, Plus, Star, Zap } from "lucide-react";
 import { useTranslations } from "next-intl";
 import * as React from "react";
 import { toast } from "sonner";
 import { BreakerBadge, Busy, QueryState, SectionHeader, Switch, useEnum } from "@/components/ai/common";
+import { ProviderDrawer, StateBadge, friendlyTestError, providerState, useProviderTest } from "@/components/ai/provider-drawer";
 import { ProviderWizard, VendorAvatar } from "@/components/ai/provider-wizard";
 import { Button } from "@/components/ui/button";
-import { Badge, Card } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
 import { Field, FormError, Select, Textarea } from "@/components/ui/fields";
 import { Input } from "@/components/ui/input";
@@ -161,26 +162,27 @@ export default function ProvidersPage() {
   const kind = useEnum("kind");
   const providers = useAi<AiProvider[]>("/providers");
   const [wizard, setWizard] = React.useState(false);
+  const [managingId, setManagingId] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState<AiProvider | null>(null);
   const [simulating, setSimulating] = React.useState<AiProvider | null>(null);
   const [deleting, setDeleting] = React.useState<AiProvider | null>(null);
   const [status, setStatus] = React.useState<string>("");
 
   const toggle = useAiMutation((p: AiProvider) => aiPatch(`/providers/${p.id}`, { status: p.status === "enabled" ? "disabled" : "enabled" }));
-  const test = useAiMutation(
-    (p: AiProvider) => aiPost<{ ok: boolean; latency_ms: number; model: string; error: string | null }>(`/providers/${p.id}/test`),
-    {
-      onSuccess: (r) =>
-        r.ok ? toast.success(t("pr.testOk", { ms: r.latency_ms, model: r.model })) : toast.error(t("pr.testFail", { error: r.error ?? "?" })),
-    },
+  const test = useProviderTest((r) =>
+    r.ok ? toast.success(t("pr.testOk", { ms: r.latency_ms, model: r.model ?? "" })) : toast.error(t("pr.testFail", { error: friendlyTestError(r.error, t as never) })),
   );
-  const load = useAiMutation((p: AiProvider) => aiPost<{ added: string[] }>(`/providers/${p.id}/load-models`), {
-    success: (r) => t("pr.loaded", { n: r.added.length }),
+  const del = useAiMutation((p: AiProvider) => aiDelete(`/providers/${p.id}?purge=true`), {
+    success: t("g.deleted"),
+    onSuccess: () => {
+      setManagingId((id) => (id === deleting?.id ? null : id));
+      setDeleting(null);
+    },
   });
-  const del = useAiMutation((p: AiProvider) => aiDelete(`/providers/${p.id}?purge=true`), { success: t("g.deleted"), onSuccess: () => setDeleting(null) });
 
   const list = providers.data ?? [];
-  const enabled = list.filter((p) => p.status === "enabled").length;
+  const managing = list.find((p) => p.id === managingId) ?? null;
+  const ready = list.filter((p) => providerState(p) === "ready").length;
   const models = list.reduce((n, p) => n + p.model_count, 0);
 
   return (
@@ -203,7 +205,7 @@ export default function ProvidersPage() {
         <div className="mb-5 grid gap-3 sm:grid-cols-3">
           <Card className="py-4">
             <p className="text-2xl font-semibold tabular-nums">{list.length}</p>
-            <p className="text-sm text-muted">{t("pr.summaryProviders", { n: enabled })}</p>
+            <p className="text-sm text-muted">{t("pr.summaryReady", { n: ready })}</p>
           </Card>
           <Card className="py-4">
             <p className="text-2xl font-semibold tabular-nums">{models}</p>
@@ -231,9 +233,10 @@ export default function ProvidersPage() {
           <ul className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(21rem,1fr))]">
             {list.map((p) => {
               const testing = test.isPending && test.variables?.id === p.id;
+              const state = providerState(p);
               return (
                 <li key={p.id}>
-                  <Card className={`flex h-full flex-col gap-4 ${p.status === "enabled" ? "" : "opacity-80"}`}>
+                  <Card className={`flex h-full flex-col gap-4 ${p.status === "enabled" ? "" : "opacity-85"}`}>
                     <div className="flex items-start gap-3">
                       <VendorAvatar label={p.name} slug={p.vendor} />
                       <div className="min-w-0 flex-1">
@@ -254,14 +257,20 @@ export default function ProvidersPage() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <StateBadge state={state} />
                       <BreakerBadge state={p.breaker} />
-                      <Badge tone={p.allow_pii ? "warning" : "neutral"}>{p.allow_pii ? t("g.yes") : t("sf.piiMasked")}</Badge>
-                      {p.model_count === 0 && <Badge tone="warning">{t("pr.noModels")}</Badge>}
                     </div>
 
-                    <div className="flex flex-wrap gap-x-5 gap-y-1">
-                      <Stat icon={KeyRound} value={p.key_count} label={t("pr.keys")} />
-                      <Stat icon={Layers} value={p.model_count} label={t("pr.models")} />
+                    <div className="space-y-1.5 text-sm">
+                      <p className="flex items-center gap-2">
+                        <Star className="size-4 shrink-0 text-muted" aria-hidden="true" />
+                        <span className="text-muted">{t("dr.defaultModel")}:</span>
+                        <span className="truncate font-mono text-xs">{p.default_model_name ?? t("dr.noDefault")}</span>
+                      </p>
+                      <div className="flex flex-wrap gap-x-5 gap-y-1">
+                        <Stat icon={KeyRound} value={p.key_count} label={t("pr.keys")} />
+                        <Stat icon={Layers} value={p.model_count} label={t("pr.models")} />
+                      </div>
                     </div>
 
                     {p.last_error ? (
@@ -274,25 +283,13 @@ export default function ProvidersPage() {
                       </p>
                     )}
 
-                    <div className="mt-auto flex flex-wrap gap-1.5 border-t border-border pt-3">
-                      <Button size="sm" variant="outline" onClick={() => test.mutate(p)} disabled={testing}>
-                        {testing ? <Busy label={t("g.loading")} /> : <TestTube2 className="size-3.5" aria-hidden="true" />}
+                    <div className="mt-auto flex gap-2 border-t border-border pt-3">
+                      <Button size="sm" variant="outline" className="flex-1" onClick={() => test.mutate({ id: p.id })} disabled={testing || p.model_count === 0}>
+                        {testing ? <Busy label={t("g.loading")} /> : <Zap className="size-3.5" aria-hidden="true" />}
                         {!testing && t("pr.testConn")}
                       </Button>
-                      <Button size="sm" variant="outline" onClick={() => load.mutate(p)} disabled={load.isPending && load.variables?.id === p.id}>
-                        <Download className="size-3.5" aria-hidden="true" />
-                        {t("pr.loadModels")}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setEditing(p)} aria-label={`${t("g.edit")} ${p.name}`}>
-                        <Pencil className="size-3.5" aria-hidden="true" />
-                        {t("g.edit")}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setSimulating(p)} aria-label={`${t("pr.simulate")} ${p.name}`}>
-                        <MoreHorizontal className="size-3.5" aria-hidden="true" />
-                        {t("pr.simulate")}
-                      </Button>
-                      <Button size="sm" variant="ghost" className="ml-auto text-danger" onClick={() => setDeleting(p)} aria-label={`${t("g.delete")} ${p.name}`}>
-                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      <Button size="sm" className="flex-1" onClick={() => setManagingId(p.id)}>
+                        {t("dr.manage")}
                       </Button>
                     </div>
                   </Card>
@@ -303,7 +300,16 @@ export default function ProvidersPage() {
         )}
       </QueryState>
 
-      <ProviderWizard open={wizard} onClose={() => setWizard(false)} existing={list} />
+      <ProviderWizard
+        open={wizard}
+        onClose={() => setWizard(false)}
+        existing={list}
+        onManage={(id) => {
+          setWizard(false);
+          setManagingId(id);
+        }}
+      />
+      <ProviderDrawer provider={managing} onClose={() => setManagingId(null)} onEdit={setEditing} onSimulate={setSimulating} onDelete={setDeleting} />
       <EditDialog provider={editing} onClose={() => setEditing(null)} />
       <SimulateDialog provider={simulating} onClose={() => setSimulating(null)} />
       <ConfirmDialog

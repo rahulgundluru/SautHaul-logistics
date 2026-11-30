@@ -50,10 +50,13 @@ async def provider_out(db: AsyncSession, redis: Redis, rows: list[AIProvider]) -
     models = dict((await db.execute(select(AIModel.provider_id, func.count()).where(AIModel.provider_id.in_(ids))
                                     .group_by(AIModel.provider_id))).all()) if ids else {}
     cfg = await breaker_cfg(db)
+    dm_ids = [r.default_model_id for r in rows if r.default_model_id]
+    dm_names = dict((await db.execute(select(AIModel.id, AIModel.model_name).where(AIModel.id.in_(dm_ids)))).all()) if dm_ids else {}
     out = []
     for r in rows:
         st = await breaker.state(redis, "provider", str(r.id), cfg)
-        out.append(ProviderOut(id=r.id, name=r.name, kind=r.kind, vendor=r.vendor, base_url=r.base_url, status=r.status, rate_limit_rpm=r.rate_limit_rpm,
+        out.append(ProviderOut(id=r.id, name=r.name, kind=r.kind, vendor=r.vendor, base_url=r.base_url,
+                               default_model_id=r.default_model_id, default_model_name=dm_names.get(r.default_model_id), status=r.status, rate_limit_rpm=r.rate_limit_rpm,
                                allow_pii=r.allow_pii, last_error=r.last_error, last_checked_at=r.last_checked_at, notes=r.notes,
                                key_count=keys.get(r.id, 0), model_count=models.get(r.id, 0), breaker=st))
     return out
@@ -115,13 +118,30 @@ async def setup_provider(db: AsyncSession, redis: Redis, body: ProviderSetupIn) 
     for n in names[:200]:
         db.add(AIModel(provider_id=p.id, model_name=n, capabilities=suggested.get(n, caps), status="active"))
     await db.flush()
+    await ensure_default_model(db, p)
     out = (await provider_out(db, redis, [p]))[0]
     return ProviderSetupOut(provider=out, models_added=names[:200], models_source=source, key_added=key_added, warning=warning)  # type: ignore[arg-type]
+
+
+async def ensure_default_model(db: AsyncSession, p: AIProvider) -> None:
+    """Give a provider a default model when it has none (or its default was disabled): the best everyday text model it offers."""
+    current = await db.get(AIModel, p.default_model_id) if p.default_model_id else None
+    if current is not None and current.status == "active":
+        return
+    rows = (await db.execute(select(AIModel).where(AIModel.provider_id == p.id, AIModel.status == "active")
+                             .order_by(AIModel.created_at, AIModel.model_name))).scalars().all()
+    preset = catalog.get_preset(p.vendor)
+    best = catalog.pick_default([m.model_name for m in rows], [m["name"] for m in preset["models"]] if preset else None)
+    p.default_model_id = next((m.id for m in rows if m.model_name == best), None)
 
 
 async def update_provider(db: AsyncSession, provider_id: UUID, body: ProviderPatch) -> AIProvider:
     p = await get_provider(db, provider_id)
     data = body.model_dump(exclude_unset=True)
+    if data.get("default_model_id"):
+        m = await db.get(AIModel, data["default_model_id"])
+        if m is None or m.provider_id != p.id or m.status != "active":
+            raise ValidationAppError("Pick an active model that belongs to this provider")
     if "name" in data and data["name"] != p.name and (await db.execute(select(AIProvider.id).where(AIProvider.name == data["name"]))).first():
         raise ConflictError("NAME_EXISTS", "A provider with this name already exists")
     for k, v in data.items():
@@ -160,26 +180,33 @@ async def delete_provider(db: AsyncSession, provider_id: UUID) -> None:
     await db.flush()
 
 
-async def run_probe(db: AsyncSession, model: AIModel, prompt: str, task: str):
+async def run_probe(db: AsyncSession, model: AIModel, prompt: str, task: str, *, allow_disabled: bool = False):
     """One small request through the router pinned to a model. Never calls a provider directly."""
     t0 = time.perf_counter()
     try:
-        res = await ai_router.run(task, [{"role": "user", "content": prompt}], context={"force_model_id": model.id})
+        res = await ai_router.run(task, [{"role": "user", "content": prompt}], context={"force_model_id": model.id, "allow_disabled": allow_disabled})
         return res, None, int((time.perf_counter() - t0) * 1000)
     except ai_router.AIUnavailable as e:
         detail = "; ".join(f"{s.get('provider')}/{s.get('model')}: {s.get('outcome')}" for s in e.path) or e.reason
         return None, f"{e.reason}: {detail}", int((time.perf_counter() - t0) * 1000)
 
 
-async def test_provider(db: AsyncSession, provider_id: UUID):
+async def test_provider(db: AsyncSession, provider_id: UUID, model_id: UUID | None = None):
+    """Connection test with the provider's default model (or the one asked for). Works before the provider is enabled."""
     p = await get_provider(db, provider_id)
-    model = (await db.execute(select(AIModel).where(AIModel.provider_id == p.id, AIModel.status == "active")
-                             .order_by(AIModel.created_at).limit(1))).scalar_one_or_none()
+    model = None
+    if model_id:
+        model = await db.get(AIModel, model_id)
+        if model is None or model.provider_id != p.id:
+            raise ValidationAppError("That model does not belong to this provider")
+    else:
+        await ensure_default_model(db, p)
+        model = await db.get(AIModel, p.default_model_id) if p.default_model_id else None
     if model is None:
-        return False, 0, None, "Add an active model to this provider first"
-    if p.status != "enabled":
-        return False, 0, model.model_name, "The provider is disabled; enable it before testing the connection"
-    res, err, ms = await run_probe(db, model, "ping", "provider_test")
+        return False, 0, None, "Load or add a model first"
+    if model.status != "active":
+        return False, 0, model.model_name, "That model is disabled"
+    res, err, ms = await run_probe(db, model, "ping", "provider_test", allow_disabled=True)
     p.last_checked_at = datetime.now(UTC)
     p.last_error = None if res else (err or "unknown error")[:500]
     return res is not None, ms, model.model_name, err
@@ -217,6 +244,7 @@ async def load_models(db: AsyncSession, provider_id: UUID) -> list[str]:
     for n in added:
         db.add(AIModel(provider_id=p.id, model_name=n, capabilities=caps, status="active"))
     await db.flush()
+    await ensure_default_model(db, p)
     return added
 
 

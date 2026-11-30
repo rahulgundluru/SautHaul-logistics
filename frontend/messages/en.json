@@ -1846,7 +1846,7 @@
     },
     "pr": {
       "title": "Providers",
-      "description": "Vendor endpoints. Disabled providers are never called.",
+      "description": "Connect a provider with just an API key. We load its models, pick a sensible default and test it for you.",
       "add": "Add provider",
       "edit": "Edit provider",
       "kind": "Kind",
@@ -1880,7 +1880,8 @@
       "summaryKeys": "API keys stored",
       "emptyTitle": "No AI providers yet",
       "emptyBody": "Connect a provider such as OpenAI, Anthropic, Gemini, Groq or your own server. It takes about a minute.",
-      "noModels": "No models yet"
+      "noModels": "No models yet",
+      "summaryReady": "providers ({n} ready)"
     },
     "pw": {
       "title": "Add an AI provider",
@@ -1939,7 +1940,9 @@
       "testFail": "Connection failed: {error}",
       "nextStep": "Next: open Routes to use these models for a task such as driver chat, with fallbacks.",
       "addAnother": "Add another",
-      "finish": "Done"
+      "finish": "Done",
+      "manage": "Manage provider",
+      "testUses": "Tests with the default model {model}."
     },
     "ky": {
       "title": "API keys",
@@ -2341,6 +2344,77 @@
         "wired": "In use",
         "planned": "Planned",
         "reserved": "Reserved by design"
+      }
+    },
+    "dr": {
+      "state": {
+        "ready": "Ready",
+        "needs_key": "Needs API key",
+        "no_models": "Load models",
+        "disabled": "Turned off",
+        "failing": "Check failed"
+      },
+      "subtitle": "Everything for this provider in one place: key, models, default model and connection test.",
+      "lastChecked": "Last tested {when}",
+      "neverChecked": "Not tested yet",
+      "test": "Test connection",
+      "testing": "Testing...",
+      "testUses": "Sends one tiny message using the default model {model}. Works even if the provider is turned off.",
+      "testNeedsModel": "Load or add a model first, then test the connection.",
+      "testOk": "Connected in {ms} ms using {model}",
+      "testFail": "Connection failed: {error}",
+      "defaultModel": "Default model",
+      "noDefault": "None yet",
+      "defaultHint": "Used for the connection test and suggested first when you build routes. Pick any other model to change it.",
+      "defaultSet": "Default model changed",
+      "keys": "API keys",
+      "addKey": "Add key",
+      "noKeys": "No API key yet. Add one to start using this provider.",
+      "keyAdded": "Key added",
+      "keyRotated": "Key replaced",
+      "rotate": "Replace",
+      "disable": "Turn off",
+      "enable": "Turn on",
+      "lastUsed": "Last used {when}",
+      "neverUsed": "Not used yet",
+      "newKey": "New API key",
+      "save": "Save",
+      "keyLabel": "Label",
+      "keyValue": "API key",
+      "keyHint": "Stored encrypted. Only the last four characters are ever shown again.",
+      "saveKey": "Save key",
+      "keyStatus": {
+        "active": "Active",
+        "disabled": "Off",
+        "failed": "Failed"
+      },
+      "models": "Models",
+      "reload": "Reload from vendor",
+      "reloaded": "{n} new model(s) found",
+      "searchModels": "Search models",
+      "noModels": "No models yet. Use Reload from vendor, or add one by name below.",
+      "addModel": "Add a model by name",
+      "add": "Add",
+      "modelAdded": "Model added",
+      "default": "Default",
+      "makeDefault": "Make default",
+      "pricing": "Pricing",
+      "modelActive": "Use {name}",
+      "inputPrice": "Input $ / 1M tokens",
+      "outputPrice": "Output $ / 1M tokens",
+      "pricingHint": "Used for cost reports. Leave at 0 if you do not track cost for this model.",
+      "priceSaved": "Pricing saved",
+      "advancedModels": "Advanced model settings and prompt tests",
+      "more": "More",
+      "settings": "Edit settings",
+      "manage": "Manage",
+      "err": {
+        "auth": "The API key was rejected. Check that it is correct and still active.",
+        "rate_limit": "The vendor is limiting requests right now. Try again in a minute.",
+        "timeout": "The vendor took too long to answer. Try again.",
+        "network": "Could not reach the vendor. Check the base URL and your network.",
+        "server_error": "The vendor reported a problem on its side. Try again shortly.",
+        "unknown": "Something went wrong."
       }
     }
   },

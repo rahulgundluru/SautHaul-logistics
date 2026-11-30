@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SetuHaul Dock Scheduling Platform - Submission</title>
+<style>
+@page { size: A4; margin: 18mm 16mm; }
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5pt; line-height: 1.45; color: #1a1a1a; }
+h1 { font-size: 20pt; margin: 0 0 4pt; color: #0b3d6b; }
+h2 { font-size: 13pt; color: #0b3d6b; border-bottom: 1.5px solid #0b3d6b; padding-bottom: 2pt; margin: 18pt 0 6pt; page-break-after: avoid; }
+h3 { font-size: 10.5pt; margin: 10pt 0 2pt; }
+.meta td { padding: 2pt 10pt 2pt 0; vertical-align: top; }
+.meta td:first-child { font-weight: 600; white-space: nowrap; }
+code { font-family: Consolas, monospace; font-size: 9.5pt; background: #f0f3f6; padding: 0 2pt; border-radius: 2px; }
+pre { background: #f0f3f6; padding: 6pt 8pt; border-radius: 4px; font-size: 9.5pt; }
+a { color: #0b5cad; word-break: break-all; }
+ul { margin: 3pt 0 3pt 16pt; padding: 0; }
+li { margin-bottom: 2pt; }
+p { margin: 4pt 0; }
+</style></head><body>
+<h1>SetuHaul Dock Scheduling Platform</h1>
+<p>Assignment submission</p>
+
+<table class="meta">
+<tr><td>Name</td><td>Rahul Gundluru</td></tr>
+<tr><td>Repo</td><td><a href="https://github.com/rahulgundluru/SautHaul-logistics">https://github.com/rahulgundluru/SautHaul-logistics</a></td></tr>
+<tr><td>Live demo</td><td><a href="https://d1y8dskr5ur8dn.cloudfront.net">https://d1y8dskr5ur8dn.cloudfront.net</a> (AWS, ap-southeast-2: one EC2 t3.micro behind CloudFront HTTPS). Demo logins: admin@, planner@, coordinator@, carrier@setuhaul.demo (password for all portals: <code>9ynKlFACFAuJC2hA!9aA</code>). It also runs locally with one command (see 3).</td></tr>
+<tr><td>Stack used</td><td>Python 3.12, FastAPI, SQLAlchemy 2 (async), Alembic, PostgreSQL 16 (partial unique indexes, <code>tstzrange</code> EXCLUDE constraint, CHECKs, append-only audit trigger), Redis 7 and arq (queue, locks, rate limits, live events), LangGraph agent with a multi-provider AI router (LiteLLM, offline mock provider), Next.js 15 / React 19 / TypeScript / Tailwind 4 for four role-based portals (admin, facility, coordinator, carrier), WhatsApp Business webhook plus a built-in simulator, Docker Compose. Library versions are listed in the README ("Library versions").</td></tr>
+</table>
+
+<h2>1. Problem Definition Sheet and data audit</h2>
+<p><a href="https://github.com/rahulgundluru/SautHaul-logistics/blob/main/docs/01_problem_definition_and_data_audit.md">docs/01_problem_definition_and_data_audit.md</a><br>
+Summary table: <a href="https://github.com/rahulgundluru/SautHaul-logistics/blob/main/docs/DATA_AUDIT.md">docs/DATA_AUDIT.md</a>. The nine proving queries: <a href="https://github.com/rahulgundluru/SautHaul-logistics/tree/main/sql/audit">sql/audit</a>.</p>
+<h3>Top data issue found</h3>
+<p>Slots that look available but sit inside a dock breakdown or capacity-reduction window. Query <code>sql/audit/01_slots_overlapping_blocked_windows.sql</code> returns <code>SLOT-JAI-015</code> and <code>SLOT-JAI-016</code> (dock D2, capacity reduction 08:00 to 09:20) and <code>SLOT-JAI-030</code> (dock D3, hydraulic leveller breakdown 09:15 to 13:00). A scheduler that reads only slot status would offer a driver a dock that cannot unload them, and nothing in the schema prevents it. The engine therefore rejects any slot that overlaps a live dock event and says why.</p>
+<p>Two close runners-up, also proved by query: four drivers (<code>DRV003</code>, <code>DRV004</code>, <code>DRV006</code>, <code>DRV007</code>) each have two active shipments, so a message without a shipment id is ambiguous and the bot must ask (query 04); and a retried chat message (<code>MSG015</code>) is flagged duplicate, so every message must be idempotent (query 07).</p>
+
+<h2>2. Decision register</h2>
+<p><a href="https://github.com/rahulgundluru/SautHaul-logistics/blob/main/docs/02_decision_register.md">docs/02_decision_register.md</a> (all 13 decisions, each with answer, reason, trade-off and evidence; build decisions D1 to D97 in docs/DECISIONS.md)</p>
+<h3>How competing requests are ordered</h3>
+<p>In two layers. (a) A race for one physical slot is decided by the database, not by priority: the first valid transaction wins (slot rows locked in id order, then a unique constraint on active slot claims), and everyone else gets a clean <code>SLOT_TAKEN</code> with fresh options. (b) Open requests that compete for the same slot are ranked by a fixed, tunable rule: a truck already unloading is fixed first; then a score of priority x1000, lost existing appointment x100, hours waiting x10, earlier start x1; an exact tie is flagged to a human. A coordinator can pick a different winner only with a written reason of at least 10 characters, which is stored and audited. Options shown to a driver are ordered approval-free first, earliest start, least spare time, then dock code.</p>
+
+<h2>3. Prototype: how to run it (one command)</h2>
+<pre>bash demo.sh</pre>
+<p>Needs only Docker. It creates the config, starts PostgreSQL and Redis, builds the images, migrates the database, loads the reference data, demo users and an offline AI provider, starts the API, worker and web app, and prints the URLs and logins. Then open <code>http://localhost:2000/login</code> (password for all demo users <code>SetuHaul-Demo-2026</code>: admin@, planner@, coordinator@, carrier@setuhaul.demo). Full guide with roles, portals and ports: <a href="https://github.com/rahulgundluru/SautHaul-logistics/blob/main/README.md">README.md</a>.</p>
+
+<h2>4. Scenario run video</h2>
+<p>Scripted run with full transcript: <a href="https://github.com/rahulgundluru/SautHaul-logistics/blob/main/docs/SCENARIO_RUN.md">docs/SCENARIO_RUN.md</a> (reproduce with <code>bash demo.sh scenario</code>). A screen recording link can be added here.</p>
+<h3>Which case escalates and why</h3>
+<p>A refrigerated load whose driver reports a 3 hour breakdown at a facility that has no refrigerated dock (<code>NO_FEASIBLE_SLOT</code>). Every slot fails the dock-type rule, so the bot does not invent a slot or relax the refrigeration rule: it opens one escalation with a hand-off (shipment facts, ETA, why each slot was rejected, the transcript), tells the driver a coordinator will contact them, and creates no appointment. In the same run a driver with two loads is asked which one, two drivers want the same slot (the second is told it is gone and gets fresh options), and a coordinator approves the first request. The database shows 1 confirmed appointment, 1 hold, 0 double claims and exactly 1 escalation.</p>
+
+<h2>5. Integrity test</h2>
+<p><a href="https://github.com/rahulgundluru/SautHaul-logistics/blob/main/docs/INTEGRITY_PROOF.md">docs/INTEGRITY_PROOF.md</a> (generated by <code>bash demo.sh proof</code>; code in backend/scripts/integrity_proof.py and backend/tests/test_m4_integrity.py)</p>
+<h3>Result (requests sent, bookings made, double bookings)</h3>
+<p>84 competing requests sent over real HTTP from separate clients across five race types: 10 and 50 simultaneous holds on one slot (exactly 1 winner each, 9 and 49 <code>SLOT_TAKEN</code>), 10 simultaneous approvals of one request (1 appointment, 9 refused), 3 rounds of overlapping multi-hour windows, 6 rounds of approval racing the expiry sweeper, and 2 drivers for one slot. 7 were granted (2 holds, 1 appointment, 3 holds, 0 from the sweeper rounds, 1 hold), 77 were cleanly refused, 0 server errors, and <b>0 double bookings</b>. 14 of 14 checks pass, including SQL invariants after every race and confirmation that the five partial unique indexes and the time-range exclusion constraint exist. The full backend suite also passes (595 tests).</p>
+
+<h2>6. Client readout</h2>
+<p><a href="https://github.com/rahulgundluru/SautHaul-logistics/blob/main/docs/06_client_readout.md">docs/06_client_readout.md</a> (one page: policy, limits, risks)</p>
+
+<h2>Optional scheduling tool</h2>
+<p>Attempted, proposal-only: <code>GET /api/v1/insights/optimiser/proposal</code> (code backend/app/modules/insights/optimiser.py, shown in the facility Reports page). It compares the current plan, first-come-first-served, and earliest feasible start with priority as tie-break, reports waiting time and missed appointments separately, and never changes a booking (a test proves appointments, claims, holds and audit rows are untouched). The original four-shipment comparison is in <a href="https://github.com/rahulgundluru/SautHaul-logistics/blob/main/scenarios/phase8_scheduler_comparison.md">scenarios/phase8_scheduler_comparison.md</a>; there the simple rule tied first-come-first-served, so no heavier solver was built.</p>
+
+<h2>What does not work yet</h2>
+<ul>
+<li>No real WhatsApp number or real AI provider has been connected; everything ran on the built-in simulator and an offline keyword model, so real-model accuracy on Indian-language messages is unmeasured.</li>
+<li>Hindi and Telugu bot wording is draft and needs native-speaker review.</li>
+<li>No live GPS: arrival times are driver-declared.</li>
+<li>No load or performance test at production volume, no browser-driven end-to-end test suite, and no formal security review yet.</li>
+<li>Two-factor sign-in, password-reset email and outbound email are not built (invites return a token to the admin instead).</li>
+<li>Coordinator staffing and queue behaviour in a delay surge are unmeasured.</li>
+<li>Deployed only as a small single-server AWS demo (one t3.micro, no managed database backups, no auto-scaling); not production-grade.</li>
+</ul>
+</body></html>

@@ -12,7 +12,7 @@ from app.modules.ai import catalog
 from app.modules.ai import router as ai_router
 from app.modules.ai.admin_schemas import (
     EnabledIn, FailureIn, KeyIn, KeyOut, KeyPatch, ModelIn, ModelOut, ModelPatch, ModelTestIn, ModelTestOut, PlaygroundIn, PresetOut,
-    ProviderIn, ProviderOut, ProviderPatch, ProviderSetupIn, ProviderSetupOut, RotateIn, RouteOut, RoutePut, RouteSimOut, SafetyPut, TestOut,
+    ProviderIn, ProviderOut, ProviderPatch, ProviderSetupIn, ProviderSetupOut, ProviderTestIn, RotateIn, RouteOut, RoutePut, RouteSimOut, SafetyPut, TestOut,
 )
 from app.modules.ai.config import invalidate_cache
 from app.modules.ai.models import AIModel, AIProvider, AIProviderKey
@@ -85,8 +85,8 @@ async def disable_provider(provider_id: UUID, purge: bool = False, _: Principal 
 
 
 @router.post("/providers/{provider_id}/test", response_model=TestOut)
-async def test_provider(provider_id: UUID, _: Principal = Depends(write), db: AsyncSession = Depends(get_db)):
-    ok, ms, model, err = await svc.test_provider(db, provider_id)
+async def test_provider(provider_id: UUID, body: ProviderTestIn | None = None, _: Principal = Depends(write), db: AsyncSession = Depends(get_db)):
+    ok, ms, model, err = await svc.test_provider(db, provider_id, body.model_id if body else None)
     await db.commit()
     return TestOut(ok=ok, latency_ms=ms, model=model, error=err)
 

@@ -27,6 +27,9 @@ class AIProvider(Base, UUIDPK, Timestamped, Versioned):
     kind: Mapped[str] = mapped_column(String(24), nullable=False)
     base_url: Mapped[str | None] = mapped_column(String(300))
     vendor: Mapped[str | None] = mapped_column(String(40))  # catalogue preset slug (branding only; `kind` drives behaviour)
+    # The model used for connection tests and offered first in routes. use_alter: ai_models also points back at this table.
+    default_model_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("ai_models.id", ondelete="SET NULL", use_alter=True, name="fk_ai_provider_default_model"), nullable=True)
     status: Mapped[str] = mapped_column(String(10), default="disabled", nullable=False)
     rate_limit_rpm: Mapped[int | None] = mapped_column(Integer)
     allow_pii: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

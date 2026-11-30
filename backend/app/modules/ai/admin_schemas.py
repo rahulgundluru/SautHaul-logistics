@@ -41,6 +41,7 @@ class ProviderPatch(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=100)
     base_url: str | None = Field(default=None, max_length=300)
     status: Literal["enabled", "disabled"] | None = None
+    default_model_id: UUID | None = None
     rate_limit_rpm: int | None = Field(default=None, ge=1, le=100000)
     allow_pii: bool | None = None
     notes: str | None = Field(default=None, max_length=500)
@@ -59,6 +60,8 @@ class ProviderOut(BaseModel):
     kind: str
     vendor: str | None = None
     base_url: str | None
+    default_model_id: UUID | None = None
+    default_model_name: str | None = None
     status: str
     rate_limit_rpm: int | None
     allow_pii: bool
@@ -118,6 +121,10 @@ class ProviderSetupOut(BaseModel):
     models_source: Literal["live", "suggested", "chosen", "none"]
     key_added: bool
     warning: str | None = None
+
+
+class ProviderTestIn(BaseModel):
+    model_id: UUID | None = None  # test a specific model; default is the provider's default model
 
 
 class TestOut(BaseModel):

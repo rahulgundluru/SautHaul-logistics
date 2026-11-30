@@ -186,7 +186,7 @@ async def run(task: str, messages: list[dict], *, tools: list[dict] | None = Non
             for depth, step in enumerate(route.steps):
                 entry = {"step": step.priority, "provider": step.provider_name, "model": step.model_name}
                 path.append(entry)
-                if not step.provider_enabled or not step.model_active:
+                if (not step.provider_enabled and not ctx.get("allow_disabled")) or not step.model_active:
                     entry["outcome"] = "skipped:disabled"
                     continue
                 if not ctx.get("force_model_id") and not _condition_ok(step.conditions, ctx, messages):

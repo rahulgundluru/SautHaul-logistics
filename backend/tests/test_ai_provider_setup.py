@@ -128,3 +128,44 @@ async def test_purge_removes_provider_keys_and_models_but_refuses_when_in_use(cl
     async with async_session_factory() as db:
         assert (await db.execute(select(AIProviderKey))).first() is None and (await db.execute(select(AIModel))).first() is None
     assert (await client.delete(f"{API}/providers/{pid}", params={"purge": "true"})).status_code == 404
+
+
+async def test_default_model_is_picked_automatically_and_can_be_changed(client, world, monkeypatch):
+    await as_admin(client)
+    fake_discovery(monkeypatch, names=["text-embedding-3-large", "whisper-1", "gpt-4o", "gpt-4o-mini", "tts-1"])
+    made = (await client.post(f"{API}/providers/setup", json={"vendor": "openai", "api_key": "sk-test-key-0001"})).json()["provider"]
+    assert made["default_model_name"] == "gpt-4o-mini"                      # the catalogue's recommended model, not embeddings/speech
+    models = (await client.get(f"{API}/models", params={"provider_id": made["id"]})).json()
+    gpt4o = next(m for m in models if m["model_name"] == "gpt-4o")
+    emb = next(m for m in models if m["model_name"] == "text-embedding-3-large")
+    swapped = await client.patch(f"{API}/providers/{made['id']}", json={"default_model_id": gpt4o["id"]})
+    assert swapped.status_code == 200 and swapped.json()["default_model_name"] == "gpt-4o"
+    await client.patch(f"{API}/models/{emb['id']}", json={"status": "disabled"})
+    assert (await client.patch(f"{API}/providers/{made['id']}", json={"default_model_id": emb["id"]})).status_code == 422   # disabled model
+    other = (await client.post(f"{API}/providers", json={"name": "Other", "kind": "mock"})).json()["id"]
+    await client.post(f"{API}/providers/{other}/load-models")
+    foreign = (await client.get(f"{API}/models", params={"provider_id": other})).json()[0]["id"]
+    assert (await client.patch(f"{API}/providers/{made['id']}", json={"default_model_id": foreign})).status_code == 422     # another provider's
+
+
+async def test_connection_test_uses_default_model_and_works_before_enabling(client, world):
+    await as_admin(client)
+    pid = (await client.post(f"{API}/providers", json={"name": "Mock T", "kind": "mock"})).json()["id"]
+    empty = (await client.post(f"{API}/providers/{pid}/test")).json()
+    assert empty["ok"] is False and "model" in empty["error"].lower()
+    await client.post(f"{API}/providers/{pid}/load-models")
+    prov = next(p for p in (await client.get(f"{API}/providers")).json() if p["id"] == pid)
+    assert prov["status"] == "disabled" and prov["default_model_name"]       # a default exists even though the provider is not enabled yet
+    ok = (await client.post(f"{API}/providers/{pid}/test")).json()
+    assert ok["ok"] is True and ok["model"] == prov["default_model_name"]
+    models = (await client.get(f"{API}/models", params={"provider_id": pid})).json()
+    other = next(m for m in models if m["id"] != prov["default_model_id"])
+    pinned = (await client.post(f"{API}/providers/{pid}/test", json={"model_id": other["id"]})).json()
+    assert pinned["model"] == other["model_name"]
+
+
+def test_pick_default_prefers_recommended_then_fast_general_models():
+    assert catalog.pick_default(["a-embed", "big-model", "tiny-mini"], None) == "tiny-mini"
+    assert catalog.pick_default(["x", "y"], ["y"]) == "y"
+    assert catalog.pick_default(["text-embedding-3", "whisper-1"], None) in {"text-embedding-3", "whisper-1"}  # nothing better: still returns one
+    assert catalog.pick_default([], ["y"]) is None

@@ -10,6 +10,8 @@ export interface AiProvider {
   kind: ProviderKind;
   vendor: string | null;
   base_url: string | null;
+  default_model_id: string | null;
+  default_model_name: string | null;
   status: "enabled" | "disabled";
   rate_limit_rpm: number | null;
   allow_pii: boolean;

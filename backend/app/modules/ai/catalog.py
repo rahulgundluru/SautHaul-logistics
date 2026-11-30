@@ -84,6 +84,22 @@ def get_preset(slug: str | None) -> dict[str, Any] | None:
     return BY_SLUG.get(slug or "")
 
 
+_AVOID = ("embed", "whisper", "tts", "audio", "image", "dall", "moderation", "rerank", "guard", "realtime", "transcribe", "speech", "video")
+_PREFER = ("flash", "mini", "haiku", "small", "instant", "turbo", "lite", "chat", "8b")
+
+
+def pick_default(names: list[str], suggested: list[str] | None = None) -> str | None:
+    """The best model for everyday text work (chat, classify, translate): the catalogue's recommended model when the vendor
+    offers it, otherwise a fast general model, never an embedding, speech or image model."""
+    usable = [n for n in names if not any(a in n.lower() for a in _AVOID)] or list(names)
+    if not usable:
+        return None
+    for s in suggested or []:
+        if s in usable:
+            return s
+    return sorted(usable, key=lambda n: -sum(p in n.lower() for p in _PREFER))[0]  # stable: ties keep the vendor's order
+
+
 class DiscoveryError(Exception):
     pass
 

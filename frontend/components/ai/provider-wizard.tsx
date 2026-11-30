@@ -5,6 +5,7 @@ import { ArrowLeft, Check, ExternalLink, Eye, EyeOff, Loader2, Search, ShieldChe
 import { useTranslations } from "next-intl";
 import * as React from "react";
 import { QueryState, Switch } from "@/components/ai/common";
+import { friendlyTestError } from "@/components/ai/provider-drawer";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
@@ -83,7 +84,17 @@ function Stepper({ step }: { step: Step }) {
   );
 }
 
-export function ProviderWizard({ open, onClose, existing }: { open: boolean; onClose: () => void; existing: AiProvider[] }) {
+export function ProviderWizard({
+  open,
+  onClose,
+  existing,
+  onManage,
+}: {
+  open: boolean;
+  onClose: () => void;
+  existing: AiProvider[];
+  onManage: (providerId: string) => void;
+}) {
   const t = useTranslations("ai");
   const qc = useQueryClient();
   const catalog = useAi<ProviderPreset[]>(open ? "/provider-catalog" : null);
@@ -151,14 +162,15 @@ export function ProviderWizard({ open, onClose, existing }: { open: boolean; onC
       setForm((f) => ({ ...f, api_key: "" })); // never keep the secret in the browser after it is saved
       setStep("done");
       qc.invalidateQueries({ queryKey: [AI_KEY] });
+      if (r.models_added.length > 0) test.mutate(r.provider.id); // prove the connection straight away with the default model
     },
     onError: (e) => setError(errorMessage(e, t("pw.failed"))),
   });
 
   const test = useMutation({
-    mutationFn: () => aiPost<{ ok: boolean; latency_ms: number; model: string | null; error: string | null }>(`/providers/${result!.provider.id}/test`),
+    mutationFn: (id: string) => aiPost<{ ok: boolean; latency_ms: number; model: string | null; error: string | null }>(`/providers/${id}/test`),
     onSuccess: (r) => {
-      setProbe(r.ok ? { ok: true, text: t("pw.testOk", { ms: r.latency_ms, model: r.model ?? "" }) } : { ok: false, text: t("pw.testFail", { error: r.error ?? "?" }) });
+      setProbe(r.ok ? { ok: true, text: t("pw.testOk", { ms: r.latency_ms, model: r.model ?? "" }) } : { ok: false, text: t("pw.testFail", { error: friendlyTestError(r.error, t as never) }) });
       qc.invalidateQueries({ queryKey: [AI_KEY] });
     },
     onError: (e) => setProbe({ ok: false, text: errorMessage(e, t("pw.failed")) }),
@@ -208,6 +220,9 @@ export function ProviderWizard({ open, onClose, existing }: { open: boolean; onC
               }}
             >
               {t("pw.addAnother")}
+            </Button>
+            <Button variant="outline" onClick={() => result && onManage(result.provider.id)}>
+              {t("pw.manage")}
             </Button>
             <Button onClick={onClose}>{t("pw.finish")}</Button>
           </>
@@ -413,9 +428,15 @@ export function ProviderWizard({ open, onClose, existing }: { open: boolean; onC
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-medium">{t("pw.testTitle")}</p>
-                <p className="text-xs text-muted">{result.models_added.length === 0 ? t("pw.testNeedsModel") : t("pw.testHint")}</p>
+                <p className="text-xs text-muted">
+                  {result.models_added.length === 0
+                    ? t("pw.testNeedsModel")
+                    : result.provider.default_model_name
+                      ? t("pw.testUses", { model: result.provider.default_model_name })
+                      : t("pw.testHint")}
+                </p>
               </div>
-              <Button variant="outline" onClick={() => test.mutate()} disabled={test.isPending || result.models_added.length === 0 || result.provider.status !== "enabled"}>
+              <Button variant="outline" onClick={() => test.mutate(result.provider.id)} disabled={test.isPending || result.models_added.length === 0}>
                 {test.isPending ? (
                   <>
                     <Loader2 className="size-4 animate-spin" aria-hidden="true" />

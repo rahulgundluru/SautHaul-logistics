@@ -113,7 +113,7 @@ async def test_provider_test_and_failure_paths(client, world):
     await as_(client)
     pid, ids = await setup_mock(client, "Mock A", ("mock-primary", "mock-500"))
     ok = (await client.post(f"{API}/providers/{pid}/test")).json()
-    assert ok["ok"] is True and ok["model"] == "mock-500" or ok["model"] == "mock-primary"
+    assert ok["ok"] is True and ok["model"] == "mock-primary"      # the default model: first of equals
     bad_p, _ = await setup_mock(client, "Mock Bad", ("mock-500",))
     bad = (await client.post(f"{API}/providers/{bad_p}/test")).json()
     assert bad["ok"] is False and "server_error" in bad["error"]
@@ -122,7 +122,7 @@ async def test_provider_test_and_failure_paths(client, world):
     empty = (await client.post(f"{API}/providers", json={"name": "Empty", "kind": "mock"})).json()["id"]
     assert "model" in (await client.post(f"{API}/providers/{empty}/test")).json()["error"]
     dis, _ = await setup_mock(client, "Mock Off", ("mock-primary",), enable=False)
-    assert "disabled" in (await client.post(f"{API}/providers/{dis}/test")).json()["error"]
+    assert (await client.post(f"{API}/providers/{dis}/test")).json()["ok"] is True   # a connection can be tested before the provider is enabled
     assert (await client.post(f"{API}/providers/{uuid.uuid4()}/test")).status_code == 404
 
 

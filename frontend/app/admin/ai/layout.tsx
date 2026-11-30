@@ -12,8 +12,6 @@ const TABS = [
   { href: "/admin/ai/logs", key: "logs" },
   { href: "/admin/ai/map", key: "map" },
   { href: "/admin/ai/providers", key: "providers" },
-  { href: "/admin/ai/keys", key: "keys" },
-  { href: "/admin/ai/models", key: "models" },
   { href: "/admin/ai/routes", key: "routes" },
   { href: "/admin/ai/prompts", key: "prompts" },
   { href: "/admin/ai/evals", key: "evals" },
